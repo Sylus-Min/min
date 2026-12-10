@@ -1,0 +1,202 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>梦境传讯 · 图片数据诊断</title>
+<style>
+  :root{--ink:#5a4a6a;--glass:rgba(255,255,255,.72);--line:rgba(150,120,180,.18)}
+  *{box-sizing:border-box}
+  body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;color:var(--ink);
+    background:linear-gradient(160deg,#fff7fa,#ffeaf3 35%,#f0e6ff 70%,#dde8ff);min-height:100vh;padding:18px}
+  h1{font-size:19px;margin:4px 0 2px;letter-spacing:1px}
+  .sub{font-size:12px;opacity:.7;margin-bottom:16px;line-height:1.7}
+  .card{background:var(--glass);border:1px solid var(--line);border-radius:16px;padding:14px 16px;margin-bottom:12px;
+    box-shadow:0 6px 22px rgba(120,90,150,.08)}
+  .card h2{font-size:15px;margin:0 0 10px;display:flex;align-items:center;gap:8px}
+  .row{display:flex;justify-content:space-between;gap:12px;font-size:13px;padding:5px 0;border-bottom:1px dashed var(--line)}
+  .row:last-child{border-bottom:0}
+  .row .k{opacity:.75;flex:0 0 auto}
+  .row .v{text-align:right;font-weight:600;word-break:break-all}
+  .ok{color:#2a9d5b}.warn{color:#e07a1f}.bad{color:#d23b4a}
+  .badge{display:inline-block;font-size:11px;padding:2px 8px;border-radius:10px;margin-left:6px}
+  .b-ok{background:#e3f7ec;color:#2a9d5b}.b-warn{background:#fff0dd;color:#e07a1f}.b-bad{background:#fde6e9;color:#d23b4a}
+  .big{font-size:14px;line-height:1.8}
+  .note{font-size:11px;opacity:.6;margin-top:8px;line-height:1.6}
+  code{background:rgba(150,120,180,.1);padding:1px 5px;border-radius:5px;font-size:11px}
+  .spin{opacity:.5}
+</style>
+</head>
+<body>
+<h1>🌙 图片数据诊断</h1>
+<div class="sub">本页只读检查你的数据在哪里、有没有丢，<b>不会修改任何内容</b>。<br>把下面的结果整屏截图发给助手即可。</div>
+
+<div id="out"><div class="card spin">正在读取本机数据…</div></div>
+
+<script>
+(function(){
+'use strict';
+var $=function(s){return document.querySelector(s)};
+var esc=function(s){return String(s==null?'':s).replace(/[&<>"]/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]})};
+var H=[];
+function h(s){H.push(s)}
+function card(title,body,badge){h('<div class="card"><h2>'+title+(badge||'')+'</h2>'+body+'</div>')}
+function row(k,v,cls){return '<div class="row"><span class="k">'+esc(k)+'</span><span class="v '+(cls||'')+'">'+esc(v)+'</span></div>'}
+function kb(n){return (n/1024).toFixed(1)+' KB'}
+
+function openDB(name){
+  return new Promise(function(res){
+    try{
+      var rq=indexedDB.open(name);
+      rq.onsuccess=function(){res(rq.result)};
+      rq.onerror=function(){res(null)};
+      setTimeout(function(){res(null)},2500);
+    }catch(e){res(null)}
+  });
+}
+function getKV(db,store,key){
+  return new Promise(function(res){
+    if(!db){res(null);return}
+    try{
+      if(!db.objectStoreNames.contains(store)){res(null);return}
+      var rq=db.transaction(store,'readonly').objectStore(store).get(key);
+      rq.onsuccess=function(){res(rq.result==null?null:rq.result)};
+      rq.onerror=function(){res(null)};
+      setTimeout(function(){res(null)},2000);
+    }catch(e){res(null)}
+  });
+}
+function countStore(db,store){
+  return new Promise(function(res){
+    if(!db){res(-1);return}
+    try{
+      if(!db.objectStoreNames.contains(store)){res(-1);return}
+      var rq=db.transaction(store,'readonly').objectStore(store).count();
+      rq.onsuccess=function(){res(rq.result)};
+      rq.onerror=function(){res(-1)};
+      setTimeout(function(){res(-1)},2000);
+    }catch(e){res(-1)}
+  });
+}
+function keysOf(db,store,limit){
+  return new Promise(function(res){
+    if(!db){res([]);return}
+    try{
+      if(!db.objectStoreNames.contains(store)){res([]);return}
+      var rq=db.transaction(store,'readonly').objectStore(store).getAllKeys();
+      rq.onsuccess=function(){res((rq.result||[]).slice(0,limit||20))};
+      rq.onerror=function(){res([])};
+      setTimeout(function(){res([])},2000);
+    }catch(e){res([])}
+  });
+}
+/* 统计一个对象里的图片字段状态 */
+function scanImgs(obj){
+  var st={real:0,token:0,empty:0,total:0,samples:[]};
+  function isImgVal(v){
+    if(typeof v!=='string')return false;
+    return /^data:image/i.test(v)||/^v84:\/\//.test(v)||/^https?:\/\/.+\.(png|jpe?g|gif|webp)/i.test(v);
+  }
+  function see(v,where){
+    if(!isImgVal(v))return;
+    st.total++;
+    if(/^v84:\/\//.test(v)){st.token++;if(st.samples.length<6)st.samples.push(where+': token '+v.length+'字符')}
+    else if(v.length>20){st.real++;if(st.samples.length<6)st.samples.push(where+': 真图 '+v.length+'字符 ('+v.slice(0,22)+'…)')}
+    else st.empty++;
+  }
+  function walk(node,path,d){
+    if(!node||d>8)return;
+    if(Array.isArray(node)){for(var i=0;i<node.length;i++)walk(node[i],path+'['+i+']',d+1);return}
+    if(typeof node==='object'){
+      for(var k in node){
+        try{var v=node[k];
+          if(isImgVal(v))see(v,path+'.'+k);
+          else if(v&&typeof v==='object')walk(v,path+'.'+k,d+1);
+        }catch(e){}
+      }
+    }
+  }
+  walk(obj,'S',0);
+  return st;
+}
+function imgRow(label,st){
+  var cls=st.real>0?'ok':(st.token>0?'warn':'bad');
+  var txt='真图 '+st.real+' · 引用token '+st.token+' · 其它 '+st.empty+'（共 '+st.total+'）';
+  return row(label,txt,cls)+(st.samples.length?'<div class="note">'+st.samples.map(esc).join('<br>')+'</div>':'');
+}
+
+async function run(){
+  H=[];
+  var verdict=[]; // {level,text}
+
+  /* ---- 1. localStorage 镜像 ---- */
+  var liteRaw=null,lite=null,liteBytes=0;
+  try{liteRaw=localStorage.getItem('dreamtx_lite_v84');if(liteRaw){liteBytes=liteRaw.length;lite=JSON.parse(liteRaw)}}catch(e){}
+  var dbRaw=null,dbObj=null,dbBytes=0;
+  try{dbRaw=localStorage.getItem('dreamtx_v2');if(dbRaw){dbBytes=dbRaw.length;dbObj=JSON.parse(dbRaw)}}catch(e){}
+
+  var b1='';
+  var src=lite||dbObj;
+  var liteStat=src?scanImgs(src):{real:0,token:0,empty:0,total:0,samples:[]};
+  b1+=row('整机镜像 v84（localStorage）',lite?('存在 · '+kb(liteBytes)):'不存在',lite?'ok':'bad');
+  b1+=row('主存档 dreamtx_v2（localStorage）',dbObj?('存在 · '+kb(dbBytes)):'不存在',dbObj?'ok':'bad');
+  b1+=imgRow('镜像中的图片',liteStat);
+  card('① 本机镜像 / 主存档',b1,liteStat.real>0?'<span class="badge b-ok">有真图</span>':(liteStat.token>0?'<span class="badge b-warn">仅引用</span>':'<span class="badge b-bad">无图片</span>'));
+  if(liteStat.real>0)verdict.push(['ok','本机镜像里还存着真图（'+liteStat.real+' 张），图片可以救回来。']);
+  else if(liteStat.token>0)verdict.push(['warn','本机镜像里只剩引用 token，真图要去保险库找（见③）。']);
+  else verdict.push(['bad','本机镜像里没有任何图片数据。']);
+
+  /* ---- 2. IndexedDB 主存档 ---- */
+  var ddb=await openDB('dreamtxDB');
+  var main=null;
+  if(ddb)main=await getKV(ddb,'kv','dreamtx_v2');
+  var mainStat=main?scanImgs(main):{real:0,token:0,empty:0,total:0,samples:[]};
+  var b2='';
+  b2+=row('IndexedDB 可打开',ddb?'是':'否',ddb?'ok':'bad');
+  b2+=row('主存档 dreamtx_v2',main?('存在 · '+(JSON.stringify(main).length)+' 字符'):'不存在',main?'ok':'bad');
+  b2+=imgRow('主存档中的图片',mainStat);
+  card('② IndexedDB 主存档',b2,mainStat.real>0?'<span class="badge b-ok">有真图</span>':(mainStat.token>0?'<span class="badge b-warn">仅引用</span>':'<span class="badge b-bad">无图片</span>'));
+  if(mainStat.real>0)verdict.push(['ok','IndexedDB 主存档里有真图（'+mainStat.real+' 张）。']);
+
+  /* ---- 3. 保险库 dreamtxVault ---- */
+  var vdb=await openDB('dreamtxVault');
+  var blobCount=-1,blobKeys=[],vaultLite=null,vaultLiteStat={real:0,token:0,empty:0,total:0,samples:[]};
+  if(vdb){
+    blobCount=await countStore(vdb,'blobs');
+    blobKeys=await keysOf(vdb,'blobs',30);
+    vaultLite=await getKV(vdb,'kv','lite');
+    if(vaultLite)vaultLiteStat=scanImgs(vaultLite);
+  }
+  var bc=blobCount<0?'读不到':(blobCount+' 张');
+  var b3='';
+  b3+=row('保险库可打开',vdb?'是':'否',vdb?'ok':'bad');
+  b3+=row('blobs 里真图数量',bc,blobCount>0?'ok':(blobCount===0?'bad':'warn'));
+  if(blobKeys.length)b3+='<div class="note">样例键：'+blobKeys.slice(0,12).map(esc).join(' , ')+'</div>';
+  b3+=imgRow('保险库镜像中的图片',vaultLiteStat);
+  card('③ 图片保险库（关键）',b3,blobCount>0?'<span class="badge b-ok">真图在</span>':'<span class="badge b-bad">真图不在</span>');
+  if(blobCount>0)verdict.push(['ok','图片保险库里有 '+blobCount+' 张真图 —— 只要引用还在，就能还原显示。']);
+  else if(blobCount===0)verdict.push(['bad','图片保险库是空的 —— 如果镜像里也只剩引用，真图可能已丢失。']);
+  else verdict.push(['warn','读不到保险库（可能浏览器限制或库损坏）。']);
+
+  /* ---- 结论 ---- */
+  var anyReal=liteStat.real>0||mainStat.real>0||vaultLiteStat.real>0||blobCount>0;
+  var anyToken=liteStat.token>0||mainStat.token>0||vaultLiteStat.token>0;
+  var vhtml='';
+  var top;
+  if(anyReal){top='<span class="badge b-ok">可恢复</span>';vhtml='<div class="big ok"><b>好消息：你的图片数据还在。</b></div>'}
+  else if(anyToken){top='<span class="badge b-warn">待确认</span>';vhtml='<div class="big warn"><b>只剩图片引用，真图去向需结合③判断。</b></div>'}
+  else{top='<span class="badge b-bad">可能丢失</span>';vhtml='<div class="big bad"><b>三层里都没找到图片数据。</b></div>'}
+  vhtml+='<div class="big" style="margin-top:8px">'+verdict.map(function(x){
+    var c=x[0]==='ok'?'ok':(x[0]==='warn'?'warn':'bad');
+    return '<div class="'+c+'" style="padding:2px 0">· '+esc(x[1])+'</div>';
+  }).join('')+'</div>';
+  card('📌 诊断结论',vhtml,top);
+
+  h('<div class="note">诊断时间：'+new Date().toLocaleString()+'　·　本页只读，不影响你的数据</div>');
+  $('#out').innerHTML=H.join('');
+}
+run();
+})();
+</script>
+</body>
+</html>
