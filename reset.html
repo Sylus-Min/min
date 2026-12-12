@@ -1,0 +1,27 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>梦境传讯 · 修复重置中</title><style>body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#f7eef7;color:#4a3f5c;font-family:-apple-system,'PingFang SC',sans-serif;text-align:center;padding:30px;line-height:1.9}.b{max-width:340px}.s{font-size:44px}.t{font-size:18px;font-weight:700;margin:12px 0}.d{font-size:13px;color:#8a7a9b}</style></head>
+<body><div class="b"><div class="s">🌙</div><div class="t">梦境传讯 · 修复中</div><div class="d" id="s">正在清理旧版本缓存…</div></div>
+<script>
+(function(){
+  var out=document.getElementById('s');
+  (async function(){
+    try{
+      if('serviceWorker' in navigator){
+        var regs=await navigator.serviceWorker.getRegistrations();
+        await Promise.all((regs||[]).map(function(r){return r.unregister().catch(function(){});}));
+      }
+    }catch(e){}
+    try{
+      if(window.caches&&caches.keys){
+        var keys=await caches.keys();
+        await Promise.all((keys||[]).filter(function(k){return /^dreamtx/i.test(String(k||''));}).map(function(k){return caches.delete(k).catch(function(){});}));
+      }
+    }catch(e){}
+    try{
+      ['dtx_v96_boot_start','dtx_v96_boot_ok','dtx_v96_fail_count','dtx_v96_safe','dtx_v97_selfheal_done'].forEach(function(k){localStorage.removeItem(k);});
+    }catch(e){}
+    if(out) out.textContent='清理完成，正在进入主程序…';
+    setTimeout(function(){ location.replace('./index.html?force=1&fresh='+Date.now()); }, 600);
+  })();
+})();
+</script></body></html>
